@@ -69,8 +69,7 @@ How this project maps to the Incubyte kata:
 | Admin UI: add, update, delete events, add seats | ✅ | `AdminDashboardPage` |
 | Test-first backend, high coverage, test report | ✅ | [Test report](#test-report) |
 | AI co-authorship on commits + "My AI Usage" section | ✅ | [below](#my-ai-usage) |
-| AI chat history in `prompts/` | ✅ | [`prompts/`](prompts/) |
-| Live deployed link (optional) | ❌ not deployed | – |
+
 
 ## Highlights for reviewers
 
