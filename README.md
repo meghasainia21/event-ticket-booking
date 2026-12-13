@@ -589,25 +589,6 @@ Event photos load from `picsum.photos` when online; these captures show the buil
 - **Registration never accepts a role**; admins come from the seed script.
 - **Login does not reveal whether an email exists** (same error and a dummy bcrypt compare for unknown emails).
 
-## Known limitations
-
-- No payment integration — a booking is confirmed immediately.
-- Cancellation does not trigger refunds or emails.
-- No pagination on the events list (fine for demo data; add `skip`/`take` for large catalogues).
-- No rate limiting on auth endpoints yet.
-- Not deployed; runs locally via the steps above.
-
-## Git workflow and AI co-authorship
-
-Every commit where an AI tool helped ends with a co-author trailer for Claude:
-
-```
-Co-authored-by: Claude <noreply@anthropic.com>
-```
-
-The full AI chat history, exactly as exported, is in [`prompts/`](prompts/).
-
----
 
 # My AI Usage
 
