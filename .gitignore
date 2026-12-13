@@ -1,0 +1,17 @@
+# dependencies & build output
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# secrets and local config — NEVER commit these
+.env
+.env.*
+!.env.example
+
+# logs, OS and editor files
+*.log
+npm-debug.log*
+.DS_Store
+.idea/
+.vscode/

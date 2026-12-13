@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    @apply bg-paper text-ink font-sans antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display tracking-tight;
+  }
+  :focus-visible {
+    @apply outline-none ring-2 ring-signal ring-offset-2 ring-offset-paper;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-bold transition
+    disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-primary {
+    @apply btn bg-signal text-white hover:bg-signal-dark;
+  }
+  .btn-secondary {
+    @apply btn border border-paper-line bg-white text-ink hover:border-ink-faint;
+  }
+  .btn-danger {
+    @apply btn bg-danger text-white hover:bg-red-800;
+  }
+  .input {
+    @apply w-full rounded-lg border border-paper-line bg-white px-3 py-2.5 text-sm text-ink placeholder:text-ink-faint
+    focus:border-signal;
+  }
+  .label {
+    @apply mb-1 block text-sm font-medium text-ink-soft;
+  }
+  .card {
+    @apply rounded-2xl border border-paper-line bg-paper-card;
+  }
+}
+
+/* Ticket-stub notches: the side cut-outs and perforation are the product's visual signature. */
+.stub {
+  --notch: 10px;
+  -webkit-mask:
+    radial-gradient(circle var(--notch) at 0 var(--notch-y, 62%), transparent 98%, #000) left / 51%
+      100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% var(--notch-y, 62%), transparent 98%, #000) right /
+      51% 100% no-repeat;
+  mask:
+    radial-gradient(circle var(--notch) at 0 var(--notch-y, 62%), transparent 98%, #000) left / 51%
+      100% no-repeat,
+    radial-gradient(circle var(--notch) at 100% var(--notch-y, 62%), transparent 98%, #000) right /
+      51% 100% no-repeat;
+}
+.perforation {
+  background-image: linear-gradient(to right, #c9cfdf 50%, transparent 0);
+  background-size: 12px 2px;
+  height: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
+}
