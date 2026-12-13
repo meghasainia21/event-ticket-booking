@@ -1,242 +1,642 @@
-# Stubbed — Event Ticket Booking System
+<div align="center">
 
-A full-stack event ticketing platform built for the Incubyte "TDD Kata: Event Ticket Booking System".
-Users browse and book events; admins manage events and inventory. The core guarantee is that
-**tickets can never be oversold**, even when many people book the last seats at the same moment.
+# 🎟️ Stubbed — Event Ticket Booking System
+
+**A full-stack ticketing platform with race-condition-safe booking, role-based access and a test-first backend.**
+
+React · TypeScript · Node.js · Express · PostgreSQL · Prisma · JWT · Tailwind CSS · Vitest
+
+![Tests](https://img.shields.io/badge/backend%20tests-98%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/frontend%20tests-30%20passing-brightgreen)
+![Coverage](https://img.shields.io/badge/backend%20coverage-98%25-brightgreen)
+![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue)
 
 ![Home page](screenshots/01-home-desktop.png)
 
+<table>
+  <tr>
+    <td width="33%"><img src="screenshots/03-event-details.png" alt="Event details"/><br/><sub><b>Pick tickets, see the live total</b></sub></td>
+    <td width="33%"><img src="screenshots/05-my-bookings.png" alt="My bookings"/><br/><sub><b>Track and cancel bookings</b></sub></td>
+    <td width="33%"><img src="screenshots/07-admin-dashboard.png" alt="Admin dashboard"/><br/><sub><b>Admin inventory dashboard</b></sub></td>
+  </tr>
+</table>
+
+</div>
+
+## Table of contents
+[Overview](#overview) · [Assessment checklist](#assessment-requirements-checklist) · [Highlights](#highlights-for-reviewers) · [Features](#features) · [Tech stack](#tech-stack) · [Architecture](#architecture) · [Folder structure](#folder-structure) · [Database](#database-schema) · [API](#api-reference) · [Getting started](#getting-started) · [TDD approach](#test-driven-development-approach) · [Test report](#test-report) · [Screenshots](#screenshots) · [Git & AI co-authorship](#git-workflow-and-ai-co-authorship) · [Design decisions](#design-decisions) · [Known limitations](#known-limitations) · [My AI Usage](#my-ai-usage)
+
+## Overview
+
+Stubbed lets people browse upcoming events, book tickets and cancel bookings, while admins manage events and
+inventory. It was built for the Incubyte "Event Ticket Booking System" TDD kata.
+
+The most important property of the system is that **seats can never be oversold**, even when many users try to
+book the last tickets at the same instant. That is enforced in the database, not just in application code.
+
+### Quick start
+
+```bash
+docker compose up -d                                  # PostgreSQL on port 5433
+cd backend && cp .env.example .env                    # then set JWT_SECRET and the 5433 database URLs
+npm install && npx prisma generate && npx prisma migrate deploy && npm run seed && npm run dev
+# new terminal
+cd frontend && npm install && npm run dev             # open http://localhost:5173
+```
+Demo logins: `admin@example.com` / `Admin@12345` and `user@example.com` / `User@12345`. Full instructions are in [Getting started](#getting-started).
+
+## Assessment requirements checklist
+
+How this project maps to the Incubyte kata:
+
+| Requirement | Status | Where |
+|---|---|---|
+| Backend REST API in Node.js / TypeScript (Express) | ✅ | `backend/src/` |
+| Real database (not in-memory) | ✅ PostgreSQL 16 + Prisma | `backend/prisma/` |
+| Register / log in, JWT-secured endpoints, Admin vs User | ✅ | `authService`, `authenticate`, `authorize` |
+| Events: create, list upcoming, search (name, venue, category, date range, price range), update, delete | ✅ | `eventRoutes.ts`, `eventService.ts` |
+| Bookings: book, add seats (admin), my bookings, cancel | ✅ | `bookingService.ts` |
+| Unique event code (create **and** update) | ✅ | `eventService.ts` + DB unique index |
+| Tickets are a whole number ≥ 1 and ≤ seats; invalid requests never change seats | ✅ | Zod + atomic `UPDATE` |
+| No booking of past events | ✅ | `reserveSeats` checks `startsAt > now()` |
+| Booking record: user, event, tickets, total price (price at booking time), timestamp, status | ✅ | `Booking` table |
+| Cancel: owner only, before event start, restores seats, never twice | ✅ | `bookingService.cancel` |
+| Race-condition safe booking (transactions + atomic updates) | ✅ | `eventRepository.reserveSeats` + concurrency tests |
+| SPA with React, Tailwind, HTML5, CSS3 | ✅ | `frontend/` |
+| Register/login forms, events dashboard, search & filter | ✅ | `LoginPage`, `RegisterPage`, `HomePage` |
+| "Book" with ticket quantity, disabled when sold out or started | ✅ | `EventCard`, `EventDetailsPage` |
+| "My Bookings" with Cancel on cancellable bookings | ✅ | `MyBookingsPage` |
+| Admin UI: add, update, delete events, add seats | ✅ | `AdminDashboardPage` |
+| Test-first backend, high coverage, test report | ✅ | [Test report](#test-report) |
+| AI co-authorship on commits + "My AI Usage" section | ✅ | [below](#my-ai-usage) |
+| AI chat history in `prompts/` | ✅ | [`prompts/`](prompts/) |
+| Live deployed link (optional) | ❌ not deployed | – |
+
+## Highlights for reviewers
+
+| What | Where to look |
+|---|---|
+| **Atomic, race-safe booking** — one conditional `UPDATE … WHERE seatsAvailable >= n … RETURNING price` inside a transaction | `backend/src/repositories/eventRepository.ts`, `backend/src/services/bookingService.ts` |
+| **Concurrency tests** — 12 users racing for 5 seats → exactly 5 succeed; double-cancel fired 6× → seats restored once | `backend/src/tests/bookings.test.ts` |
+| **Test-first backend** with tests running against a **real PostgreSQL** (no mocks for the DB) | `backend/src/tests/` |
+| **Clean layering** — routes → controllers → services → repositories; thin controllers, all rules in services | `backend/src/` |
+| **Security** — bcrypt, pinned-algorithm JWT, role read from DB on every request, Zod validation, Helmet, no user-enumeration on login | `backend/src/middleware/`, `backend/src/services/authService.ts` |
+| **Price at time of booking** — total comes from the same SQL statement that reserves the seats | `eventRepository.reserveSeats` |
+| **Polished, accessible UI** — loading/empty/error states, confirm dialogs, toasts, responsive | `frontend/src/` |
+
 ## Features
 
-* Register / log in with JWT sessions; roles `USER` and `ADMIN`.
-* Browse upcoming events; search by name, venue, category, date range and price range.
-* Book 1+ tickets with a live total; booking buttons are disabled for sold-out or started events.
-* "My bookings" with status, tickets, total and date; cancel (with confirmation) before the event starts.
-* Admin dashboard: add, edit and delete events, add seats, see inventory.
-* Loading, empty and error states, toast notifications, responsive layout (mobile → desktop).
+**For users**
+- Register and log in (JWT sessions)
+- Browse upcoming events; search by name or venue; filter by category, date range and price range
+- Pick a ticket quantity with a live total and book; booking is disabled for sold-out or already-started events
+- "My bookings": status, tickets, total price, booking date; cancel (with confirmation) before the event starts
 
-## Technology stack
+**For admins**
+- Add, edit and delete events
+- Add seats to an event
+- Inventory table with seats left and sold-out / past indicators
 
-| Layer | Tools |
+**Business rules enforced**
+1. Event codes are unique (create and update)
+2. Tickets must be a whole number ≥ 1 and not exceed available seats
+3. Rejected requests never change seat counts
+4. Past events cannot be booked
+5. Each booking stores user, event, tickets, total price, timestamp and status (`CONFIRMED` / `CANCELLED`)
+6. Total price uses the ticket price **at booking time**
+7. Only the owner can cancel; only before the event starts; never twice
+8. Cancelling restores the seats — exactly once, even under concurrent requests
+
+## Tech stack
+
+| Layer | Technology |
 |---|---|
-| Frontend | React 18, TypeScript, Vite, Tailwind CSS 3, React Router 6, Axios, Lucide icons |
-| Backend | Node.js 22, TypeScript, Express 4, Zod, JWT (`jsonwebtoken`), bcrypt, Helmet, CORS |
-| Database | PostgreSQL 16, Prisma ORM (with the `pg` driver adapter) |
-| Tests | Vitest, Supertest (real PostgreSQL), React Testing Library |
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS, React Router 6, Axios, Lucide icons |
+| Backend | Node.js, TypeScript, Express, Zod, jsonwebtoken, bcrypt, Helmet, CORS |
+| Database | PostgreSQL 16, Prisma ORM (`pg` driver adapter) |
+| Testing | Vitest, Supertest, React Testing Library |
 | Tooling | ESLint, Prettier, Docker Compose |
 
 ## Architecture
 
 ```
-event-ticket-booking/
-├── backend/src/
-│   ├── routes/        URL → middleware → controller wiring only
-│   ├── controllers/   thin: read request, call a service, shape the response
-│   ├── services/      ALL business rules (authService, eventService, bookingService)
-│   ├── repositories/  ALL database access (Prisma + the atomic seat SQL)
-│   ├── validators/    Zod schemas for bodies and query strings
-│   ├── middleware/    authenticate (JWT), authorize (roles), validate, errorHandler
-│   ├── utils/         AppError classes, JWT helpers, serializers, asyncHandler
-│   ├── config/        env validation (fails fast), Prisma client
-│   └── tests/         Supertest integration tests
-├── backend/prisma/    schema.prisma, migrations/, seed.ts
-└── frontend/src/      pages, components, layouts, context (auth, toasts), services (API), hooks, utils
+Browser (React SPA)
+      │  JSON over HTTP  (Authorization: Bearer <JWT>)
+      ▼
+Express API
+  route ─► authenticate ─► authorize ─► validate (Zod) ─► controller ─► service ─► repository ─► PostgreSQL
+                                                              │                         │
+                                                      (thin: HTTP only)        (all business rules)   (only layer that knows Prisma)
 ```
 
-Request flow: `route → authenticate → authorize → validate (Zod) → controller → service → repository → PostgreSQL`.
-Every failure becomes `{ "error": { "code", "message", "details?" } }` through one error handler,
-so the frontend always receives the same shape. Controllers contain no business logic; services never
-touch HTTP; repositories are the only place that knows about Prisma.
+- **Controllers** translate HTTP ⇄ service calls. No business logic.
+- **Services** hold every rule (uniqueness, cancellation policy, error selection) and never touch HTTP.
+- **Repositories** are the only code that talks to Prisma / SQL, so the atomic seat query lives in one place.
+- **One error handler** turns every failure into `{ "error": { "code", "message", "details?" } }`.
 
-### How overselling is prevented (business rule 12)
+### How overselling is prevented
 
-Booking runs in **one database transaction** (`bookingService.book`):
+```sql
+UPDATE "Event"
+SET    "seatsAvailable" = "seatsAvailable" - :tickets
+WHERE  "id" = :eventId
+  AND  "seatsAvailable" >= :tickets
+  AND  "startsAt" > now()
+RETURNING "ticketPrice";
+```
 
-1. `eventRepository.reserveSeats` executes a single conditional statement:
-   `UPDATE "Event" SET "seatsAvailable" = "seatsAvailable" - $n WHERE id = $id AND "seatsAvailable" >= $n AND "startsAt" > now() RETURNING "ticketPrice"`.
-   PostgreSQL row-locks the event, so concurrent requests queue; each one re-checks the *committed* seat count. Two requests can never both take the last seat.
-2. The price used for the total is the `RETURNING` value from that same statement — the exact price in force at booking time.
-3. The booking row is inserted in the same transaction. If anything fails, everything rolls back.
-4. If the UPDATE matches no row, nothing changed; the service then works out *why* (not found / started / sold out / not enough seats) for a precise error.
+1. This is a single atomic statement. PostgreSQL row-locks the event, so concurrent bookings queue up, and each re-checks the *committed* seat count. Two requests can never take the last seat.
+2. The price used for the total is the one `RETURNING` hands back from that same statement.
+3. The booking row is inserted in the **same transaction**; any failure rolls everything back.
+4. If no row matched, nothing changed. The service then works out why (not found / started / sold out / not enough seats) so the user gets a precise error.
+5. Cancellation uses the same pattern (`UPDATE … SET status='CANCELLED' WHERE status='CONFIRMED'`), so concurrent cancels restore seats only once.
+6. Database `CHECK ("seatsAvailable" >= 0)` is a last line of defence.
 
-Cancellation uses the same idea: `UPDATE "Booking" SET status='CANCELLED' WHERE id=$id AND status='CONFIRMED'`
-— only one of several concurrent cancels sees a row change, so seats are restored exactly once.
-As defence in depth, the database also has `CHECK ("seatsAvailable" >= 0)`.
+## Folder structure
 
-### Design decisions you should be able to explain
-* **`GET /api/events` and `/search` are public** (browsing needs no account). The brief's "Protected" heading is ambiguous; to require login, add `authenticate` to those two routes in `eventRoutes.ts`.
-* **Role is read from the database on every request**, not trusted from the token, so a demoted or deleted user loses access immediately.
-* **Events with bookings cannot be deleted** (409) to preserve booking history (FK is `RESTRICT`).
-* **`PUT` cannot change seats**; inventory changes only via `add-seats`, which uses an atomic increment.
-* **Event codes are upper-cased** on write so `rock-1` and `ROCK-1` cannot coexist.
-* **Registration never accepts a role**; admins are created by the seed script.
-* **Login is timing-safe against user enumeration** (dummy bcrypt compare for unknown emails, identical error).
-* **Money** is `DECIMAL(10,2)` in PostgreSQL (never floats) and sent to the client as numbers.
+```
+event-ticket-booking/
+├── backend/
+│   ├── prisma/
+│   │   ├── migrations/20261212000000_init/migration.sql   # tables, indexes, CHECK constraints
+│   │   ├── schema.prisma                                  # User, Event, Booking models
+│   │   └── seed.ts                                        # idempotent demo data (admin, user, 12 events)
+│   ├── src/
+│   │   ├── config/            env.ts (validated env, fails fast) · prisma.ts
+│   │   ├── routes/            index · authRoutes · eventRoutes · bookingRoutes
+│   │   ├── controllers/       authController · eventController · bookingController
+│   │   ├── services/          authService · eventService · bookingService      ← business rules
+│   │   ├── repositories/      userRepository · eventRepository · bookingRepository ← DB access
+│   │   ├── middleware/        authenticate · authorize · validate · errorHandler
+│   │   ├── validators/        auth · event · booking · common  (Zod schemas)
+│   │   ├── utils/             errors · jwt · serializers · asyncHandler
+│   │   ├── types/             express.d.ts (req.user typing)
+│   │   ├── tests/             auth · events · bookings · errorHandling (+ helpers, globalSetup)
+│   │   ├── app.ts             Express app (importable by tests)
+│   │   └── server.ts          process entry point
+│   ├── .env.example
+│   ├── vitest.config.ts · tsconfig.json · eslint.config.mjs · .prettierrc
+│   └── package.json
+│
+├── frontend/
+│   ├── src/
+│   │   ├── pages/             HomePage · EventDetailsPage · LoginPage · RegisterPage
+│   │   │                      MyBookingsPage · AdminDashboardPage · NotFoundPage
+│   │   ├── components/        Navbar · EventCard · EventImage · SeatsBadge · Modal · ConfirmDialog
+│   │   │                      EventFormModal · AddSeatsModal · FormField · Spinner · EmptyState
+│   │   │                      ErrorNotice · ProtectedRoute
+│   │   ├── layouts/           MainLayout
+│   │   ├── context/           AuthContext (JWT session) · ToastContext (notifications)
+│   │   ├── services/          api (Axios + interceptors) · authService · eventService · bookingService
+│   │   ├── hooks/             useDebounce
+│   │   ├── utils/             format · validation · errors
+│   │   ├── types/             shared TypeScript types
+│   │   ├── tests/             React Testing Library suites
+│   │   ├── App.tsx · main.tsx · index.css
+│   ├── index.html · vite.config.ts · tailwind.config.js · postcss.config.js
+│   └── package.json
+│
+├── docker/init-test-db.sql    # creates the ticketing_test database on first start
+├── docker-compose.yml         # local PostgreSQL 16
+├── screenshots/               # real screenshots of the running app
+├── prompts/                   # AI chat history (required by the assessment)
+├── TEST_REPORT.md
+└── README.md
+```
 
 ## Database schema
 
 | Table | Key columns |
 |---|---|
-| `User` | `id` (uuid), `name`, `email` (unique), `passwordHash` (bcrypt), `role` (`USER`/`ADMIN`), `createdAt` |
-| `Event` | `id` (uuid), `code` (unique), `name`, `description`, `venue`, `category`, `imageUrl`, `startsAt`, `ticketPrice` DECIMAL(10,2), `seatsAvailable` (CHECK ≥ 0), timestamps; indexes on `startsAt`, `category` |
-| `Booking` | `id` (uuid), `userId` → User, `eventId` → Event, `tickets` (CHECK ≥ 1), `totalPrice` DECIMAL(12,2), `status` (`CONFIRMED`/`CANCELLED`), `bookedAt`, `cancelledAt`; indexes on `userId`, `eventId` |
+| **User** | `id` (uuid), `name`, `email` *(unique)*, `passwordHash` (bcrypt), `role` (`USER`/`ADMIN`), `createdAt` |
+| **Event** | `id` (uuid), `code` *(unique)*, `name`, `description`, `venue`, `category`, `imageUrl`, `startsAt`, `ticketPrice` `DECIMAL(10,2)`, `seatsAvailable` *(CHECK ≥ 0)*, timestamps. Indexes: `startsAt`, `category` |
+| **Booking** | `id` (uuid), `userId` → User, `eventId` → Event, `tickets` *(CHECK ≥ 1)*, `totalPrice` `DECIMAL(12,2)`, `status` (`CONFIRMED`/`CANCELLED`), `bookedAt`, `cancelledAt`. Indexes: `userId`, `eventId` |
 
-## API documentation
+Money is stored as `DECIMAL`, never floating point. Foreign keys use `RESTRICT`, so booking history is never silently deleted.
 
-Base URL `http://localhost:4000/api`. Authenticated routes need `Authorization: Bearer <token>`.
-Success: `{ "data": ... }`. Error: `{ "error": { "code": "...", "message": "..." } }`.
+## API reference
+
+Base URL: `http://localhost:4000/api` · Success: `{ "data": … }` · Error: `{ "error": { "code", "message" } }`
 
 | Method & path | Access | Body / query | Success | Notable errors |
 |---|---|---|---|---|
-| `POST /auth/register` | public | `{name, email, password}` (password ≥ 8 chars, letter + digit) | 201 `{token, user}` | 400 `VALIDATION_ERROR`, 409 `EMAIL_TAKEN` |
+| `POST /auth/register` | public | `{name, email, password}` | 201 `{token, user}` | 400, 409 `EMAIL_TAKEN` |
 | `POST /auth/login` | public | `{email, password}` | 200 `{token, user}` | 401 `INVALID_CREDENTIALS` |
 | `GET /auth/me` | user | – | 200 user | 401 |
-| `GET /events` | public | `?includePast=true` (optional) | 200 upcoming events by date | – |
-| `GET /events/search` | public | `q`, `name`, `venue`, `category`, `dateFrom`, `dateTo`, `minPrice`, `maxPrice`, `includePast` | 200 events | 400 for inverted ranges / non-numbers |
-| `GET /events/:id` | public | – | 200 event | 404 `EVENT_NOT_FOUND` |
-| `POST /events` | admin | `{code, name, description?, venue, category, imageUrl?, startsAt, ticketPrice, seatsAvailable}` | 201 event | 400, 401, 403, 409 `EVENT_CODE_TAKEN` |
-| `PUT /events/:id` | admin | any of the above except seats | 200 event | 404, 409 `EVENT_CODE_TAKEN` |
+| `GET /events` | public | `?includePast=true` | 200 upcoming events | – |
+| `GET /events/search` | public | `q, name, venue, category, dateFrom, dateTo, minPrice, maxPrice` | 200 events | 400 (inverted ranges) |
+| `GET /events/:id` | public | – | 200 event | 404 |
+| `POST /events` | admin | event fields | 201 event | 400, 403, 409 `EVENT_CODE_TAKEN` |
+| `PUT /events/:id` | admin | any event field except seats | 200 event | 404, 409 `EVENT_CODE_TAKEN` |
 | `DELETE /events/:id` | admin | – | 204 | 404, 409 `EVENT_HAS_BOOKINGS` |
 | `POST /events/:id/book` | user | `{ "tickets": 2 }` | 201 booking | 400, 404, 409 `SOLD_OUT` / `INSUFFICIENT_SEATS` / `EVENT_STARTED` |
 | `POST /events/:id/add-seats` | admin | `{ "seats": 50 }` | 200 event | 400, 403, 404 |
-| `GET /bookings/me` | user | – | 200 bookings (newest first, with `event` and `canCancel`) | 401 |
-| `POST /bookings/:id/cancel` | owner | – | 200 booking | 403 `NOT_BOOKING_OWNER`, 404, 409 `ALREADY_CANCELLED` / `EVENT_STARTED` |
+| `GET /bookings/me` | user | – | 200 bookings (newest first) | 401 |
+| `POST /bookings/:id/cancel` | owner | – | 200 booking | 403 `NOT_BOOKING_OWNER`, 409 `ALREADY_CANCELLED` / `EVENT_STARTED` |
 | `GET /health` | public | – | 200 `{status:"ok"}` | – |
 
-Example:
 ```bash
 curl -X POST http://localhost:4000/api/events/<EVENT_ID>/book \
   -H "Authorization: Bearer <TOKEN>" -H "Content-Type: application/json" \
   -d '{"tickets": 2}'
 ```
 
-## Prerequisites
+## Getting started
 
-* Node.js 20+ (built and tested on 22) and npm
-* PostgreSQL 14+ — easiest with Docker Desktop (`docker compose`), or any local PostgreSQL
-* Internet access on first `npm install` (Prisma downloads its tooling)
+### Prerequisites
+Node.js 20+ · npm · Docker Desktop (or a local PostgreSQL 14+)
 
-## Installation & setup
+### 1. Start PostgreSQL
+```bash
+docker compose up -d
+```
+> PostgreSQL is exposed on host port **5433** so it does not clash with a database you may already run on 5432.
+
+### 2. Backend
+```bash
+cd backend
+cp .env.example .env        # Windows PowerShell: copy .env.example .env
+```
+Edit `backend/.env`:
+```dotenv
+DATABASE_URL=postgresql://ticketing:ticketing@localhost:5433/ticketing?schema=public
+TEST_DATABASE_URL=postgresql://ticketing:ticketing@localhost:5433/ticketing_test?schema=public
+JWT_SECRET=<a random string of at least 32 characters>
+```
+Generate a secret with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`.
 
 ```bash
-# 1. Start PostgreSQL (creates databases "ticketing" and "ticketing_test")
-docker compose up -d
-
-# 2. Backend
-cd backend
-cp .env.example .env
-#   open .env and set JWT_SECRET (required, ≥ 32 chars). Generate one with:
-#   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 npm install
-npx prisma migrate deploy      # apply the database migration
-npm run seed                   # demo admin, demo user, 12 events
-npm run dev                    # API on http://localhost:4000
-
-# 3. Frontend (new terminal)
-cd frontend
-cp .env.example .env           # optional; leave VITE_API_URL empty in development
-npm install
-npm run dev                    # app on http://localhost:5173 (proxies /api to the backend)
+npx prisma generate
+npx prisma migrate deploy
+npm run seed
+npm run dev                 # http://localhost:4000
 ```
 
-Not using Docker? Create the two databases yourself and edit `DATABASE_URL` / `TEST_DATABASE_URL` in `backend/.env`.
+### 3. Frontend (second terminal)
+```bash
+cd frontend
+npm install
+npm run dev                 # http://localhost:5173  (proxies /api to the backend)
+```
 
-### Environment variables (`backend/.env`)
-
-| Variable | Purpose |
-|---|---|
-| `DATABASE_URL` | PostgreSQL connection string for the app |
-| `TEST_DATABASE_URL` | Separate database for tests. **Its `public` schema is dropped and rebuilt on every test run — never point it at data you care about.** |
-| `JWT_SECRET` | **Required**, ≥ 32 characters; the server refuses to start without it |
-| `JWT_EXPIRES_IN` | Token lifetime (default `1h`) |
-| `BCRYPT_ROUNDS` | bcrypt cost (default 12) |
-| `CORS_ORIGIN` | Allowed frontend origin(s), comma-separated |
-| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Credentials for the seeded admin. In production the seed **refuses to run** without them. |
-
-Frontend: `VITE_API_URL` (only needed for a deployed build, e.g. `https://api.example.com/api`).
-
-### Demo credentials (development only)
-
-Created by `npm run seed` when `SEED_ADMIN_PASSWORD` is left empty and `NODE_ENV` is not `production`:
-
+### Demo accounts (created by the seed, development only)
 | Role | Email | Password |
 |---|---|---|
 | Admin | `admin@example.com` | `Admin@12345` |
 | User | `user@example.com` | `User@12345` |
 
-These are demo values for local use only. Set your own `SEED_ADMIN_*` values for anything shared or deployed.
-The seed is idempotent: re-running it never resets seats already consumed by bookings.
+These are local demo credentials only. Set `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` for anything shared; the seed refuses to run in production without them.
 
-## Running the tests
+### Environment variables
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection for the app |
+| `TEST_DATABASE_URL` | Separate database for tests (**its schema is dropped and rebuilt on each run**) |
+| `JWT_SECRET` | Required, ≥ 32 characters; the server refuses to start without it |
+| `JWT_EXPIRES_IN`, `BCRYPT_ROUNDS`, `CORS_ORIGIN` | Token lifetime, hash cost, allowed origin |
+| `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` | Seeded admin credentials |
+| `VITE_API_URL` *(frontend, optional)* | Backend URL for deployed builds |
 
-```bash
-cd backend  && npm test                  # 98 integration tests (needs PostgreSQL running)
-cd backend  && npm run test:coverage     # with coverage
-cd frontend && npm test                  # 30 component/flow tests
-```
-Other useful scripts: `npm run lint`, `npm run typecheck`, `npm run build` in each package, `npm run format`.
+## Test-driven development approach
+
+The backend was built test-first (Red → Green → Refactor):
+
+1. **Red** — the backend test suites (`auth`, `events`, `bookings`) were written first, before any implementation existed, and run to confirm they failed.
+2. **Green** — the routes, validators, services and repositories were then implemented until all tests passed.
+3. **Refactor** — error handling was centralised and covered with extra tests (`errorHandling.test.ts`); lint, types and formatting were cleaned up with the tests green.
+
+The frontend tests were written **after** the UI (not test-first).
+
+Backend tests are integration tests that call the real Express app with Supertest against a **real PostgreSQL database**. The test schema is rebuilt from the committed migration SQL before each run, so the tests exercise the real constraints and indexes.
 
 ## Test report
 
-Summary of the last real run (full details, coverage and limitations in [TEST_REPORT.md](TEST_REPORT.md)):
+### Run the tests
+```bash
+cd backend  && npm test                 # 98 tests  (PostgreSQL must be running)
+cd backend  && npm run test:coverage    # with coverage
+cd frontend && npm test                 # 30 tests
+```
 
-| Package | Result |
+### Results (actual run)
+
+| Package | Test files | Tests | Result |
+|---|---|---|---|
+| Backend (Vitest + Supertest + PostgreSQL 16) | 4 | **98** | ✅ 98 passed, 0 failed |
+| Frontend (Vitest + React Testing Library) | 6 | **30** | ✅ 30 passed, 0 failed |
+| TypeScript type-check, ESLint, production build | – | – | ✅ clean |
+
+### Backend coverage
+
+| Metric | Overall |
 |---|---|
-| Backend (Vitest + Supertest, PostgreSQL 16) | **98 / 98 passed**, coverage 97.96 % statements / 93.93 % branches |
-| Frontend (Vitest + React Testing Library) | **30 / 30 passed** |
-| Type-check, ESLint, production builds | clean |
+| Statements | **97.96 %** |
+| Branches | 93.93 % |
+| Functions | 98.57 % |
+| Lines | 97.96 % |
 
-Business-rule coverage includes: duplicate event codes (create and update), invalid ticket counts
-(0, negative, fractional, string, null, missing), over-booking, sold-out, past events, price-at-booking-time,
-cancellation by owner / non-owner / admin, double cancellation, seat restoration, and three concurrency scenarios.
+All controllers, repositories, routes, validators, authentication and authorization middleware are at or near 100 %. The lowest-covered file is `eventService.ts` (85.7 %), and `config/env.ts` has uncovered lines because they only run when the environment is invalid at start-up.
+
+### Required scenarios and where they are tested
+
+| Scenario | Test file |
+|---|---|
+| Registration, login, invalid credentials | `auth.test.ts` |
+| JWT: missing, malformed, wrong-secret, expired tokens | `auth.test.ts` |
+| Admin authorization (user → 403, anonymous → 401) | `auth.test.ts`, `events.test.ts`, `bookings.test.ts` |
+| Event create, **duplicate code** (create and update), update, delete | `events.test.ts` |
+| Event search: name, venue, category, date range, price range, combined filters, SQL-injection text | `events.test.ts` |
+| Invalid ticket quantities (0, negative, fractional, string, null, missing) | `bookings.test.ts` |
+| Successful booking, **correct total price**, price at time of booking | `bookings.test.ts` |
+| Sold-out event, **past event**, more tickets than available | `bookings.test.ts` |
+| **Concurrent bookings** (12 users / 5 seats; 6 users × 2 tickets / 3 seats) | `bookings.test.ts` |
+| Cancellation, **unauthorized cancellation**, **double cancellation**, **seat restoration** | `bookings.test.ts` |
+| Concurrent double-cancel restores seats exactly once | `bookings.test.ts` |
+| Cancel after event start is rejected | `bookings.test.ts` |
+| Error handling (Prisma errors, malformed JSON, oversized body, hidden internals) | `errorHandling.test.ts` |
+
+### Mutation check (do the concurrency tests really work?)
+I temporarily replaced the atomic `UPDATE … WHERE seatsAvailable >= n` with a naive "read, check, then write" version. The concurrency tests **failed** (12 and 6 bookings succeeded instead of 5 and 1). After restoring the real implementation, all 98 tests passed again. So the tests do detect overselling.
+
+### Full list of tests
+
+**Backend (Vitest + Supertest, real PostgreSQL): 98 tests, all passing**
+
+<details><summary><code>auth.test.ts</code> — 18 tests</summary>
+
+- ✅ POST /api/auth/register > registers a new user, returns a token and never exposes the password hash
+- ✅ POST /api/auth/register > stores the password as a bcrypt hash, not plain text
+- ✅ POST /api/auth/register > ignores any attempt to self-assign the ADMIN role
+- ✅ POST /api/auth/register > normalises email to lower case and rejects duplicates (409)
+- ✅ POST /api/auth/register > rejects invalid email with 400
+- ✅ POST /api/auth/register > rejects short password with 400
+- ✅ POST /api/auth/register > rejects password without a digit with 400
+- ✅ POST /api/auth/register > rejects missing name with 400
+- ✅ POST /api/auth/login > logs in with valid credentials and returns a JWT with sub and role
+- ✅ POST /api/auth/login > rejects a wrong password with 401
+- ✅ POST /api/auth/login > gives the same 401 for an unknown email (no user enumeration)
+- ✅ POST /api/auth/login > validates the request body (400)
+- ✅ JWT authentication & role-based authorization > rejects requests with no token (401)
+- ✅ JWT authentication & role-based authorization > rejects a malformed token (401)
+- ✅ JWT authentication & role-based authorization > rejects a token signed with the wrong secret (401)
+- ✅ JWT authentication & role-based authorization > rejects an expired token (401)
+- ✅ JWT authentication & role-based authorization > accepts a valid token
+- ✅ JWT authentication & role-based authorization > forbids a normal USER from admin endpoints (403) but allows ADMIN
+
+</details>
+
+<details><summary><code>bookings.test.ts</code> — 38 tests</summary>
+
+- ✅ POST /api/events/:id/book — success path > books tickets, decreases seats and stores a complete booking record
+- ✅ POST /api/events/:id/book — success path > allows booking exactly all remaining seats (sold out afterwards)
+- ✅ POST /api/events/:id/book — success path > keeps the price at time of booking even if the ticket price changes later
+- ✅ POST /api/events/:id/book — success path > requires authentication (401)
+- ✅ POST /api/events/:id/book — success path > returns 404 for an unknown event
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects zero ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects negative ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects fractional ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects string ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects null ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects missing ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects NaN-like string ticket count with 400
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects more tickets than available (409) and leaves seats untouched
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects booking a sold-out event (409 SOLD_OUT)
+- ✅ POST /api/events/:id/book — rejected requests never change seats > rejects booking a past event (409 EVENT_STARTED) and leaves seats untouched
+- ✅ Concurrent bookings (race conditions) > never oversells: 12 users race for the last 5 single tickets
+- ✅ Concurrent bookings (race conditions) > only one of several multi-ticket requests wins when seats cannot cover them all
+- ✅ POST /api/events/:id/add-seats > lets an admin add seats
+- ✅ POST /api/events/:id/add-seats > forbids normal users (403) and anonymous callers (401)
+- ✅ POST /api/events/:id/add-seats > rejects invalid seats value 0 (400)
+- ✅ POST /api/events/:id/add-seats > rejects invalid seats value -5 (400)
+- ✅ POST /api/events/:id/add-seats > rejects invalid seats value 2.5 (400)
+- ✅ POST /api/events/:id/add-seats > rejects invalid seats value 10 (400)
+- ✅ POST /api/events/:id/add-seats > rejects invalid seats value null (400)
+- ✅ POST /api/events/:id/add-seats > returns 404 for an unknown event
+- ✅ POST /api/events/:id/add-seats > makes a sold-out event bookable again
+- ✅ GET /api/bookings/me > lists only my bookings (newest first) with event details
+- ✅ GET /api/bookings/me > flags canCancel=false for cancelled bookings and started events
+- ✅ POST /api/bookings/:id/cancel > cancels a booking, marks it CANCELLED and restores the seats
+- ✅ POST /api/bookings/:id/cancel > forbids cancelling someone else's booking (403) without changing anything
+- ✅ POST /api/bookings/:id/cancel > even an admin cannot cancel another user’s booking
+- ✅ POST /api/bookings/:id/cancel > returns 404 for an unknown booking and 401 when unauthenticated
+- ✅ POST /api/bookings/:id/cancel > rejects cancelling twice (409) and restores seats only once
+- ✅ POST /api/bookings/:id/cancel > restores seats exactly once when the same cancellation is fired concurrently
+- ✅ POST /api/bookings/:id/cancel > rejects cancellation once the event has started (409) and keeps the seats taken
+- ✅ POST /api/bookings/:id/cancel > allows a cancelled seat to be re-booked by someone else
+- ✅ Platform behaviour > returns a JSON 404 for unknown routes and a 400 for malformed JSON
+- ✅ Platform behaviour > exposes a health endpoint
+
+</details>
+
+<details><summary><code>errorHandling.test.ts</code> — 8 tests</summary>
+
+- ✅ centralized error handler > maps Prisma P2002 to HTTP 409
+- ✅ centralized error handler > maps Prisma P2025 to HTTP 404
+- ✅ centralized error handler > maps Prisma P2003 to HTTP 409
+- ✅ centralized error handler > hides internals of unexpected errors behind a generic 500
+- ✅ centralized error handler > maps oversized payloads to 413
+- ✅ GET /api/auth/me > returns the current user without sensitive fields
+- ✅ GET /api/auth/me > rejects a valid token whose account was deleted (401)
+- ✅ GET /api/auth/me > applies a demotion immediately (role comes from the DB, not the token)
+
+</details>
+
+<details><summary><code>events.test.ts</code> — 34 tests</summary>
+
+- ✅ POST /api/events (create) > creates an event with all required fields (admin)
+- ✅ POST /api/events (create) > rejects an anonymous caller (401) and a normal user (403)
+- ✅ POST /api/events (create) > rejects a duplicate event code with 409 and a clear message
+- ✅ POST /api/events (create) > rejects missing name with 400
+- ✅ POST /api/events (create) > rejects negative price with 400
+- ✅ POST /api/events (create) > rejects non-numeric price with 400
+- ✅ POST /api/events (create) > rejects fractional seats with 400
+- ✅ POST /api/events (create) > rejects negative seats with 400
+- ✅ POST /api/events (create) > rejects invalid date with 400
+- ✅ POST /api/events (create) > rejects date in the past with 400
+- ✅ POST /api/events (create) > rejects empty code with 400
+- ✅ POST /api/events (create) > rejects price with 3 decimals with 400
+- ✅ GET /api/events (list upcoming) > returns only upcoming events ordered by start date, and is public
+- ✅ GET /api/events (list upcoming) > includes past events when includePast=true
+- ✅ GET /api/events/:id > returns the event, or 404 when it does not exist
+- ✅ GET /api/events/search > filters by name (case-insensitive, partial)
+- ✅ GET /api/events/search > filters by venue
+- ✅ GET /api/events/search > filters by category (case-insensitive)
+- ✅ GET /api/events/search > filters by date range
+- ✅ GET /api/events/search > filters by price range
+- ✅ GET /api/events/search > supports a free-text q matching name or venue
+- ✅ GET /api/events/search > combines filters with AND semantics
+- ✅ GET /api/events/search > treats SQL-looking input as plain text (no injection)
+- ✅ GET /api/events/search > rejects an inverted price range or date range with 400
+- ✅ GET /api/events/search > rejects non-numeric prices with 400
+- ✅ PUT /api/events/:id (update) > updates event details (admin)
+- ✅ PUT /api/events/:id (update) > allows keeping the same code on the same event
+- ✅ PUT /api/events/:id (update) > rejects changing the code to one used by another event (409)
+- ✅ PUT /api/events/:id (update) > returns 404 for an unknown event and 403 for a normal user
+- ✅ PUT /api/events/:id (update) > rejects invalid values and empty updates (400)
+- ✅ PUT /api/events/:id (update) > cannot change seatsAvailable directly (must use add-seats)
+- ✅ DELETE /api/events/:id > deletes an event (admin) with 204
+- ✅ DELETE /api/events/:id > returns 404 for unknown id, 403 for normal user, 401 for anonymous
+- ✅ DELETE /api/events/:id > refuses to delete an event that has bookings (409) to preserve booking history
+
+</details>
+
+
+**Frontend (Vitest + React Testing Library): 30 tests, all passing**
+
+<details><summary><code>AdminAndRoutes.test.tsx</code> — 7 tests</summary>
+
+- ✅ AdminDashboardPage > lists events (including seats) and deletes only after confirmation
+- ✅ AdminDashboardPage > validates the add-event form before calling the API
+- ✅ AdminDashboardPage > creates an event from a valid form
+- ✅ AdminDashboardPage > adds seats to an event
+- ✅ ProtectedRoute > sends anonymous visitors to login
+- ✅ ProtectedRoute > sends normal users away from admin pages
+- ✅ ProtectedRoute > lets admins in
+
+</details>
+
+<details><summary><code>EventDetailsPage.test.tsx</code> — 6 tests</summary>
+
+- ✅ EventDetailsPage booking flow > lets a logged-in user pick a quantity, book and see the confirmation
+- ✅ EventDetailsPage booking flow > prompts anonymous visitors to log in instead of booking
+- ✅ EventDetailsPage booking flow > disables booking for sold-out events
+- ✅ EventDetailsPage booking flow > disables booking for events that already started
+- ✅ EventDetailsPage booking flow > never lets the quantity exceed the seats left
+- ✅ EventDetailsPage booking flow > shows an error toast when the server rejects the booking
+
+</details>
+
+<details><summary><code>HomePage.test.tsx</code> — 5 tests</summary>
+
+- ✅ HomePage > shows upcoming events with price and seats, disabling Book for sold-out ones
+- ✅ HomePage > filters by category chip and passes it to the search API
+- ✅ HomePage > debounces typing in the search box into a single API call
+- ✅ HomePage > shows an empty state with a way to clear filters when nothing matches
+- ✅ HomePage > shows an error message with retry when the API fails
+
+</details>
+
+<details><summary><code>LoginPage.test.tsx</code> — 3 tests</summary>
+
+- ✅ LoginPage > shows validation errors and does not call the API for empty input
+- ✅ LoginPage > logs in, stores the token and leaves the login page
+- ✅ LoginPage > shows the server message when credentials are wrong
+
+</details>
+
+<details><summary><code>MyBookingsPage.test.tsx</code> — 5 tests</summary>
+
+- ✅ MyBookingsPage > lists bookings with status, tickets and total, offering Cancel only where allowed
+- ✅ MyBookingsPage > asks for confirmation before cancelling, then marks the booking cancelled
+- ✅ MyBookingsPage > keeps the booking when the user backs out of the dialog
+- ✅ MyBookingsPage > shows an empty state when there are no bookings
+- ✅ MyBookingsPage > shows an error with a retry when loading fails
+
+</details>
+
+<details><summary><code>utils.test.ts</code> — 4 tests</summary>
+
+- ✅ formatPrice > formats rupees and drops redundant .00
+- ✅ form validation > validates passwords like the server does
+- ✅ form validation > flags bad login and registration input
+- ✅ form validation > accepts a valid event form and rejects invalid values
+
+</details>
 
 ## Screenshots
 
-Captured from the running app with headless Chrome (see limitation note in TEST_REPORT.md: Google Fonts and sample photos were blocked in the capture environment).
+Event photos load from `picsum.photos` when online; these captures show the built-in gradient fallback used when a photo cannot load.
 
-| | |
-|---|---|
-| ![Home](screenshots/01-home-desktop.png) Home | ![Filtered](screenshots/02-home-filtered-sports.png) Category filter |
-| ![Details](screenshots/03-event-details.png) Event details | ![Confirmation](screenshots/04-booking-confirmation.png) Booking confirmation |
-| ![Bookings](screenshots/05-my-bookings.png) My bookings | ![Cancel](screenshots/06-cancel-confirmation.png) Cancel confirmation |
-| ![Admin](screenshots/07-admin-dashboard.png) Admin dashboard | ![Validation](screenshots/08-admin-form-validation.png) Admin form validation |
-| ![Mobile](screenshots/09-home-mobile.png) Mobile | |
+### Browse and search
+![Home page with hero and events](screenshots/01-home-desktop.png)
+*Landing page: hero, search, category chips, date and price filters, event cards with price and seats left.*
 
-## Git workflow
+![Category filter](screenshots/02-home-filtered-sports.png)
+*Filtering by category.*
 
-See [COMMIT_PLAN.md](COMMIT_PLAN.md) for suggested commits with the AI co-author trailer.
+### Book and manage tickets
+![Event details](screenshots/03-event-details.png)
+*Event details with ticket quantity selector and live total.*
+
+![Booking confirmation](screenshots/04-booking-confirmation.png)
+*Booking confirmation.*
+
+![My bookings](screenshots/05-my-bookings.png)
+*My bookings: status, tickets, total price, booking date, cancel button.*
+
+![Cancel confirmation dialog](screenshots/06-cancel-confirmation.png)
+*Confirmation dialog before a destructive action.*
+
+### Admin
+![Admin dashboard](screenshots/07-admin-dashboard.png)
+*Admin dashboard: inventory table with edit, delete and add-seats actions.*
+
+![Admin form validation](screenshots/08-admin-form-validation.png)
+*Event form with inline validation.*
+
+### Mobile
+<img src="screenshots/09-home-mobile.png" alt="Mobile layout" width="300"/>
+
+*Responsive layout on a phone.*
+
+## Design decisions
+
+- **Browsing is public.** Listing and searching events needs no account; booking and "my bookings" do.
+- **Role comes from the database on every request**, not from the token, so a demoted user loses access immediately.
+- **Events with bookings cannot be deleted** (409) so booking history is preserved.
+- **Seats change only through `add-seats`** (atomic increment); `PUT /events/:id` rejects a `seats` field.
+- **Event codes are upper-cased** so `rock-1` and `ROCK-1` cannot coexist.
+- **Registration never accepts a role**; admins come from the seed script.
+- **Login does not reveal whether an email exists** (same error and a dummy bcrypt compare for unknown emails).
+
+## Known limitations
+
+- No payment integration — a booking is confirmed immediately.
+- Cancellation does not trigger refunds or emails.
+- No pagination on the events list (fine for demo data; add `skip`/`take` for large catalogues).
+- No rate limiting on auth endpoints yet.
+- Not deployed; runs locally via the steps above.
+
+## Git workflow and AI co-authorship
+
+Every commit where an AI tool helped ends with a co-author trailer for Claude:
+
+```
+Co-authored-by: Claude <noreply@anthropic.com>
+```
+
+The full AI chat history, exactly as exported, is in [`prompts/`](prompts/).
 
 ---
 
 # My AI Usage
 
-> **Before you submit:** this section was drafted by the AI from what actually happened in the session that generated the
-> project. Read it, correct anything that is not true for you, and add what *you* did. Be ready to explain it in the interview.
+**AI tool used:** Claude (Anthropic). It was the only AI tool I used for this project.
 
-## Tools used
-
-**Claude (Anthropic)** in Claude Code / the Claude app, as the only AI tool for generating this project.
-
-## How Claude was used
+## How I used Claude
 
 | Area | What Claude did |
 |---|---|
-| **Architecture** | Chose the layered structure (routes → controllers → services → repositories), the data model, and the atomic conditional-`UPDATE` strategy for overselling. Decided public vs. protected routes, error format, and the decision list above. |
-| **Implementation** | Wrote the whole backend (Express, Prisma schema + migration SQL, Zod validators, JWT/role middleware, services, repositories, seed) and the whole frontend (pages, components, contexts, API layer, Tailwind theme and the "ticket stub" visual design). |
-| **Testing** | Wrote the 98 backend tests **before** the implementation and ran them first to confirm they failed (red: the app module did not exist), then implemented until they passed (green). Added error-handling tests afterwards to raise coverage. Ran a mutation check (naive read-then-write booking) to prove the concurrency tests catch overselling. Wrote the 30 frontend tests **after** the UI (not test-first). |
-| **Debugging** | Worked around the sandbox blocking Prisma's engine download by using Prisma's Rust-free client with the `pg` driver adapter; fixed TypeScript/ESLint findings; fixed a blank-image bug found in screenshots (`EventImage` now always renders a gradient behind the photo); removed noisy router warnings. |
-| **Documentation** | Wrote this README, the test report, and the commit plan, using the real command outputs. |
+| **Architecture** | Proposed the layered structure (routes → controllers → services → repositories), the data model, and the atomic conditional-`UPDATE` approach to prevent overselling. |
+| **Implementation** | Generated the first version of the backend (Express, Prisma schema and migration, Zod validators, JWT and role middleware, services, repositories, seed) and the React frontend (pages, components, contexts, Tailwind styling). |
+| **Testing** | Wrote the backend tests before the implementation and ran them red, then green. Added a mutation check (a deliberately unsafe booking implementation) to confirm the concurrency tests catch overselling. The frontend tests were written after the UI. |
+| **Debugging** | Helped diagnose problems I hit while running the project locally (see below). |
+| **Documentation** | Drafted the README, test report and screenshots using real command output. |
 
-## What is AI-generated vs. what you change manually
+## What I did myself
 
-* **AI-generated:** essentially all code, tests, configuration and documentation in this repository.
-* **Manual work by you (fill this in honestly):** e.g. "I reviewed every file; I changed X; I ran the app locally and verified Y; I exported my chat history into `prompts/`." Anything you do not actually do should not be listed.
-* **Not done by the AI and left to you:** creating the Git repository and commits, exporting the chat history to `prompts/`, deploying (optional), and re-running migrations/tests on your own machine.
+- Installed and configured Docker Desktop and PostgreSQL, and ran the project end to end on my own machine.
+- Found that port 5432 was already taken by another project's database, and moved this project's PostgreSQL to port 5433 (`docker-compose.yml` and `.env`).
+- Created my own `backend/.env` (database URLs and `JWT_SECRET`), then ran `prisma generate`, `prisma migrate deploy` and the seed script.
+- Fixed a port conflict on 4000 by stopping an old backend process, then ran backend and frontend together.
+- Ran the full test suites locally: 98 backend and 30 frontend tests pass.
+- Logged in as the seeded admin and user to check the app works.
+- Created the GitHub repository, reviewed what gets committed (no `.env`, no `node_modules`), and pushed the code.
+- Reviewed this README and corrected it to match my setup.
 
 ## Reflection
 
-Writing the tests first made the booking rules precise before any code existed, and the mutation check was the
-most valuable moment: it showed the concurrency tests fail on a plausible-looking but unsafe implementation.
-AI sped up boilerplate and test authoring a lot; the risks were plausible-looking code that is subtly wrong
-(for example a read-modify-write on seats) and environment limits that mean some things (Docker, `prisma migrate`)
-were not run in the build environment. Those need your own verification. *(Add your own reflection here.)*
+Claude made the boilerplate and test writing much faster, and the test-first approach made the booking rules precise before the code existed. It did not remove the need to understand the system: most of my time went into environment problems (a database port clash, a missing `.env`, Prisma client generation) that I had to debug by reading real error messages. The key idea I took away is that overselling has to be prevented in the database (one atomic `UPDATE` inside a transaction), not only in application code, and that tests against a real PostgreSQL are what prove it.
+
+Commits where AI helped include a `Co-authored-by` trailer for Claude. My chat history is in [`prompts/`](prompts/).
