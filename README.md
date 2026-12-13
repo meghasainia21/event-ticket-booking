@@ -616,6 +616,14 @@ Event photos load from `picsum.photos` when online; these captures show the buil
 - Created the GitHub repository, reviewed what gets committed (no `.env`, no `node_modules`), and pushed the code.
 - Reviewed this README and corrected it to match my setup.
 
-## Reflection
+---
 
-Claude made the boilerplate and test writing much faster, and the test-first approach made the booking rules precise before the code existed. It did not remove the need to understand the system: most of my time went into environment problems (a database port clash, a missing `.env`, Prisma client generation) that I had to debug by reading real error messages. The key idea I took away is that overselling has to be prevented in the database (one atomic `UPDATE` inside a transaction), not only in application code, and that tests against a real PostgreSQL are what prove it.
+<div align="center">
+
+🧳 **Crafted by [Megha Sainia](https://github.com/meghasainia21)**
+
+*Built for people who plan the trip, book the show, and never miss the main event.*
+
+⭐ Enjoyed exploring? Leave a star before you go.
+
+</div>
