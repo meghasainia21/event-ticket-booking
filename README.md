@@ -3,6 +3,7 @@
 # 🎟️ Stubbed — Event Ticket Booking System
 
 **A full-stack ticketing platform with race-condition-safe booking, role-based access and a test-first backend.**
+### 🔗 Live deployed URL: https://ticketing-app-v0wg.onrender.com/
 
 React · TypeScript · Node.js · Express · PostgreSQL · Prisma · JWT · Tailwind CSS · Vitest
 
@@ -69,7 +70,7 @@ How this project maps to the Incubyte kata:
 | Admin UI: add, update, delete events, add seats | ✅ | `AdminDashboardPage` |
 | Test-first backend, high coverage, test report | ✅ | [Test report](#test-report) |
 | AI co-authorship on commits + "My AI Usage" section | ✅ | [below](#my-ai-usage) |
-
+| Live deployed link | ✅ Render | [Open the live app](https://ticketing-app-v0wg.onrender.com/) |
 
 ## Highlights for reviewers
 
